@@ -1,6 +1,6 @@
 import { ISupplyDataFunctions, NodeConnectionTypes,SupplyData, 
 	type INodeType, type INodeTypeDescription } from 'n8n-workflow';
-import { ShengSuanYunChatModel } from './ShengSuanYunChatModel';
+import { ShengSuanYunChatModel, type Options } from './ShengSuanYunChatModel';
 type OpenAICompatibleCredential = { apiKey: string; url: string };
 
 export class LmChatShengSuanYun implements INodeType {
@@ -181,16 +181,7 @@ export class LmChatShengSuanYun implements INodeType {
 	async supplyData(this: ISupplyDataFunctions, itemIndex: number): Promise<SupplyData> {
 		const credentials = await this.getCredentials<OpenAICompatibleCredential>('shengSyanYunApi');
 		const modelName = this.getNodeParameter('model', itemIndex) as string;
-		const options = this.getNodeParameter('options', itemIndex, {}) as {
-			frequencyPenalty?: number;
-			maxTokens?: number;
-			maxRetries?: number;
-			timeout?: number;
-			presencePenalty?: number;
-			temperature?: number;
-			topP?: number;
-			responseFormat?: 'text' | 'json_object';
-		};
+		const options :Options = this.getNodeParameter('options', itemIndex, {}) 
 		const model = new ShengSuanYunChatModel({
 			apiKey: credentials.apiKey,
 			baseURL: credentials.url,

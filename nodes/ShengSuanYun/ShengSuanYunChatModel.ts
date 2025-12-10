@@ -1,6 +1,6 @@
 import { IAllExecuteFunctions } from "n8n-workflow";
 
-interface Options {
+export interface Options {
     temperature?: number;
     topP?: number;
     presencePenalty?: number;
