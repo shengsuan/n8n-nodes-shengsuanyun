@@ -65,6 +65,12 @@ export class LmChatShengSuanYun implements INodeType {
 										},
 									},
 									{
+										type: 'filter',
+										properties: {
+											pass: '={{$responseItem.support_apis && Array.isArray($responseItem.support_apis) && $responseItem.support_apis.length > 0 && ($responseItem.support_apis.includes("/v1/chat/completions") || $responseItem.support_apis.includes("/v1/responses"))}}',
+										},
+									},
+									{
 										type: 'setKeyValue',
 										properties: {
 											name: '={{$responseItem.id}}',
@@ -182,12 +188,42 @@ export class LmChatShengSuanYun implements INodeType {
 		const credentials = await this.getCredentials<OpenAICompatibleCredential>('shengSyanYunApi');
 		const modelName = this.getNodeParameter('model', itemIndex) as string;
 		const options :Options = this.getNodeParameter('options', itemIndex, {}) 
+		
+		// Fetch model information to determine which API endpoint to use
+		let endpoint = '/v1/chat/completions'; // default
+		try {
+			const modelsResponse = await this.helpers.httpRequest({
+				method: 'GET',
+				url: `${credentials.url}/models`,
+				headers: {
+					Authorization: `Bearer ${credentials.apiKey}`,
+					'Content-Type': 'application/json',
+					'HTTP-Referer': 'https://github.com/shengsuan/n8n-nodes-shengsuanyun',
+					'X-Title': 'n8n-nodes-shengsuanyun',
+				},
+				json: true,
+			}) as { data?: Array<{ id: string; support_apis?: string[] }> };
+
+			const modelInfo = modelsResponse.data?.find(m => m.id === modelName);
+			if (modelInfo?.support_apis && Array.isArray(modelInfo.support_apis)) {
+				if (modelInfo.support_apis.includes('/v1/chat/completions')) {
+					endpoint = '/v1/chat/completions';
+				} else if (modelInfo.support_apis.includes('/v1/responses')) {
+					endpoint = '/v1/responses';
+				}
+			}
+		} catch (error) {
+			// If fetching model info fails, use default endpoint
+			this.logger.warn('Failed to fetch model info, using default endpoint', { error });
+		}
+
 		const model = new ShengSuanYunChatModel({
 			apiKey: credentials.apiKey,
 			baseURL: credentials.url,
 			model: modelName,
 			options: options, 
 			httpRequest: this.helpers.httpRequest,
+			endpoint,
 		});
 
 		return {

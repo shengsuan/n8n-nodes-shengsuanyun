@@ -8,11 +8,6 @@ export interface ClientOptions {
 		dispatcher?: unknown;
 	};
 }
-export function getProxyAgent(_targetUrl?: string): unknown {
-	// 简化实现：不使用代理
-	// 如果需要代理支持，可以在这里添加 ProxyAgent 逻辑
-	return undefined;
-}
 
 export function getConnectionHintNoticeField( connectionTypes: Array<typeof NodeConnectionTypes.AiVectorStore>): INodeProperties {
 	const connectionTypeNames = connectionTypes.map((type) => {
@@ -100,37 +95,24 @@ export class ShengSuanYunEmbeddings {
 			body.encoding_format = this.encodingFormat;
 		}
 
-		const controller = new AbortController();
-		let timeoutId: ReturnType<typeof setTimeout> | undefined;
+		const res = await this.context.helpers.httpRequest({
+			url: `${this.baseURL}/embeddings`,
+			method: 'POST',
+			json: true,
+			headers: {
+				'Content-Type': 'application/json',
+				Authorization: `Bearer ${this.apiKey}`,
+				'HTTP-Referer': 'https://github.com/shengsuan/n8n-nodes-shengsuanyun',
+				'X-Title': 'n8n-nodes-shengsuanyun',
+			},
+			body: body,
+			timeout: this.timeout && this.timeout > 0 ? this.timeout * 1000 : undefined,
+		});
 
-		if (this.timeout && this.timeout > 0) {
-			timeoutId = setTimeout(() => controller.abort(), this.timeout * 1000);
+		if (!res.data) {
+			throw new Error(`API request failed with status`);
 		}
-
-		try {
-			const res = await this.context.helpers.httpRequest({
-				url: `${this.baseURL}/embeddings`,
-				method: 'POST',
-				json: true,
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${this.apiKey}`,
-					'HTTP-Referer': 'https://github.com/shengsuan/n8n-nodes-shengsuanyun',
-                    'X-Title': 'n8n-nodes-shengsuanyun',
-				},
-				body: body,
-			});
-
-			if (!res.data) {
-				throw new Error(`API request failed with status`);
-			}
-			return res.data;
-			
-		} finally {
-			if (timeoutId) {
-				clearTimeout(timeoutId);
-			}
-		}
+		return res.data;
 	}
 }
 
@@ -146,7 +128,6 @@ async function callMethodAsync<T>(
 	},
 ): Promise<unknown> {
 	try {
-		// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 		return await parameters.method.call(target, ...parameters.arguments);
 	} catch (e) {
 		const connectedNode = parameters.executeFunctions.getNode();
@@ -161,7 +142,10 @@ async function callMethodAsync<T>(
 	}
 }
 
-export function logWrapper(originalInstance: ShengSuanYunEmbeddings,executeFunctions: ISupplyDataFunctions): ShengSuanYunEmbeddings {
+export function logWrapper(
+	originalInstance: ShengSuanYunEmbeddings,
+	executeFunctions: ISupplyDataFunctions,
+): ShengSuanYunEmbeddings {
 	return new Proxy(originalInstance, {
 		get: (target, prop) => {
 			if (prop === 'embedDocuments' && 'embedDocuments' in target) {
@@ -198,8 +182,7 @@ export function logWrapper(originalInstance: ShengSuanYunEmbeddings,executeFunct
 					return res;
 				};
 			}
-			// eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any
-			return (target as any)[prop as string];
+			return (target as unknown as Record<string, unknown>)[prop as string];
 		},
 	});
 }
@@ -248,5 +231,5 @@ export const modelParameter: INodeProperties = {
 			property: 'model',
 		},
 	},
-	default: 'openai/text-embedding-3-large',
+	default: '',
 };

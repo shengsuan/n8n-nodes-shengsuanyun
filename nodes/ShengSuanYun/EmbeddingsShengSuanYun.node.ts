@@ -1,10 +1,11 @@
 import { NodeConnectionTypes, type INodeType, type INodeTypeDescription, type SupplyData, type ISupplyDataFunctions } from 'n8n-workflow';
-import { getConnectionHintNoticeField, ClientOptions, ShengSuanYunEmbeddings, getProxyAgent, logWrapper, modelParameter } from './ShengSuanYunEmbeddings';
+import { getConnectionHintNoticeField, ClientOptions, ShengSuanYunEmbeddings, logWrapper, modelParameter } from './ShengSuanYunEmbeddings';
 
 export class EmbeddingsShengSuanYun implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'ShengSuanYun Embeddings',
 		name: 'embeddingsShengSuanYun',
+		usableAsTool: true,
 		icon: { light: 'file:shengsuanyun.svg', dark: 'file:shengsuanyun.dark.svg' },
 		credentials: [
 			{
@@ -72,34 +73,7 @@ export class EmbeddingsShengSuanYun implements INodeType {
 				description: 'Additional options to add',
 				type: 'collection',
 				default: {},
-				options: [{
-						displayName: 'Dimensions',
-					name: 'dimensions',
-					default: undefined,
-					description:'The number of dimensions the resulting output embeddings should have. Only supported in text-embedding-3 and later models.',
-					type: 'options',
-					options: [
-						{
-							name: '256',
-							value: 256,
-						},
-						{
-							name: '512',
-							value: 512,
-						},
-						{
-							name: '1024',
-							value: 1024,
-						},
-						{
-							name: '1536',
-							value: 1536,
-						},
-						{
-							name: '3072',
-							value: 3072,
-						},
-					]},
+				options: [
 					{
 						displayName: 'Base URL',
 						name: 'baseURL',
@@ -121,6 +95,53 @@ export class EmbeddingsShengSuanYun implements INodeType {
 						type: 'number',
 					},
 					{
+						displayName: 'Dimensions',
+						name: 'dimensions',
+						default: 1536,
+						description:
+							'The number of dimensions the resulting output embeddings should have. Only supported in text-embedding-3 and later models.',
+						type: 'options',
+						options: [
+							{
+								name: '256',
+								value: 256,
+							},
+							{
+								name: '512',
+								value: 512,
+							},
+							{
+								name: '1024',
+								value: 1024,
+							},
+							{
+								name: '1536',
+								value: 1536,
+							},
+							{
+								name: '3072',
+								value: 3072,
+							},
+						],
+					},
+					{
+						displayName: 'Encoding Format',
+						name: 'encodingFormat',
+						type: 'options',
+						description: 'The format to return the embeddings in',
+						default: 'float',
+						options: [
+							{
+								name: 'Float',
+								value: 'float',
+							},
+							{
+								name: 'Base64',
+								value: 'base64',
+							},
+						],
+					},
+					{
 						displayName: 'Strip New Lines',
 						name: 'stripNewLines',
 						default: true,
@@ -134,23 +155,6 @@ export class EmbeddingsShengSuanYun implements INodeType {
 						description:
 							'Maximum amount of time a request is allowed to take in seconds. Set to -1 for no timeout.',
 						type: 'number',
-					},
-					{
-						displayName: 'Encoding Format',
-						name: 'encodingFormat',
-						type: 'options',
-						description: 'The format to return the embeddings in',
-						default: undefined,
-						options: [
-							{
-								name: 'Float',
-								value: 'float',
-							},
-							{
-								name: 'Base64',
-								value: 'base64',
-							},
-						],
 					},
 				],
 			},
@@ -182,7 +186,7 @@ export class EmbeddingsShengSuanYun implements INodeType {
 
 		if (config.baseURL) {
 			config.fetchOptions = {
-				dispatcher: getProxyAgent(config.baseURL ?? 'https://router.shengsuanyun.com/api/v1'),
+				dispatcher: config.baseURL ?? 'https://router.shengsuanyun.com/api/v1',
 			};
 		}
 

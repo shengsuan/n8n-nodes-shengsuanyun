@@ -16,6 +16,7 @@ interface ISSYCM {
     model: string;
     options?: Options;
     httpRequest: IAllExecuteFunctions['helpers']['httpRequest'];
+    endpoint?: string;
 }
 
 interface IToolCall {
@@ -94,18 +95,20 @@ export class ShengSuanYunChatModel {
     model: string;
     options: Options;
     httpRequest: IAllExecuteFunctions['helpers']['httpRequest'];
+    endpoint: string;
     
     lc_runnable = true;
     lc_namespace = ['langchain', 'chat_models', 'shengsuanyun'];
     lc_serializable = true;
     name = 'ShengSuanYunChatModel';
 
-    constructor({ apiKey, baseURL, model, options, httpRequest }: ISSYCM) {
+    constructor({ apiKey, baseURL, model, options, httpRequest, endpoint }: ISSYCM) {
         this.apiKey = apiKey;
         this.baseURL = baseURL;
         this.model = model;
         this.options = options || {};
         this.httpRequest = httpRequest;
+        this.endpoint = endpoint || '/v1/chat/completions';
     }
 
     _llmType(): string {
@@ -117,6 +120,13 @@ export class ShengSuanYunChatModel {
     }
 
     async invoke(input: string | IBaseMessage[] | { messages: IBaseMessage[] }, config?: IRunnableConfig): Promise<IAIMessage> {
+        if (this.endpoint === '/v1/responses') {
+            return this._invokeResponses(input, config);
+        }
+        return this._invokeChatCompletions(input, config);
+    }
+
+    private async _invokeChatCompletions(input: string | IBaseMessage[] | { messages: IBaseMessage[] }, config?: IRunnableConfig): Promise<IAIMessage> {
         const messages = this._normalizeInput(input);
         const formattedMessages = this._formatMessages(messages);
 
@@ -155,6 +165,7 @@ export class ShengSuanYunChatModel {
                     'HTTP-Referer': 'https://github.com/shengsuan/n8n-nodes-shengsuanyun',
                     'X-Title': 'n8n-nodes-shengsuanyun',
                 },
+                timeout:60000
             }) as IChatCompletionResponse;
 
             const generation = this._createChatGeneration(res);
@@ -165,7 +176,133 @@ export class ShengSuanYunChatModel {
         }
     }
 
+    private async _invokeResponses(input: string | IBaseMessage[] | { messages: IBaseMessage[] }, config?: IRunnableConfig): Promise<IAIMessage> {
+        const messages = this._normalizeInput(input);
+        
+        // Format input for Responses API
+        let formattedInput: string | Array<Record<string, unknown>>;
+        
+        // If it's a simple single user message, use string format
+        if (messages.length === 1 && (messages[0].role === 'user' || !messages[0].role)) {
+            const content = this._extractContent(messages[0].content);
+            formattedInput = content;
+        } else {
+            // For multiple messages or complex conversations, use array format
+            formattedInput = messages.map(msg => {
+                const contentStr = this._extractContent(msg.content);
+                const formatted: Record<string, unknown> = {
+                    role: msg.role || 'user',
+                    content: [
+                        {
+                            type: 'input_text',
+                            text: contentStr
+                        }
+                    ]
+                };
+                if (msg.tool_calls) {
+                    formatted.tool_calls = msg.tool_calls;
+                }
+                if (msg.tool_call_id) {
+                    formatted.tool_call_id = msg.tool_call_id;
+                }
+                return formatted;
+            });
+        }
+
+        const body: Record<string, unknown> = {
+            model: this.model,
+            input: formattedInput,
+            temperature: this.options.temperature ?? 1.0,
+            top_p: this.options.topP ?? 1.0,
+        };
+
+        if (this.options.maxTokens && this.options.maxTokens > 0) {
+            body.max_output_tokens = this.options.maxTokens;
+        }
+
+        const tools = config?.tools || config?.bound?.tools;
+        if (tools && Array.isArray(tools) && tools.length > 0) {
+            body.tools = this._formatTools(tools);
+            body.tool_choice = "auto";
+        }
+
+        try {
+            const res = await this.httpRequest({
+                method: 'POST',
+                url: `${this.baseURL}/responses`,
+                json: true,
+                body,
+                headers: {
+                    Authorization: `Bearer ${this.apiKey}`,
+                    'Content-Type': 'application/json',
+                    'HTTP-Referer': 'https://github.com/shengsuan/n8n-nodes-shengsuanyun',
+                    'X-Title': 'n8n-nodes-shengsuanyun',
+                },
+                timeout:60000
+            });
+
+            // Parse the Responses API format
+            return this._createAIMessageFromResponses(res);
+
+        } catch (error) {
+            throw new Error(`ShengSuanYun API error: ${error}`);
+        }
+    }
+
+    private _createAIMessageFromResponses(res: Record<string, unknown>): IAIMessage {
+        // Extract text from output array
+        let content = '';
+        const toolCalls: IToolCall[] = [];
+
+        if (res.output && Array.isArray(res.output)) {
+            for (const item of res.output as Array<Record<string, unknown>>) {
+                if (item.type === 'message' && item.role === 'assistant' && item.content) {
+                    for (const contentItem of item.content as Array<Record<string, unknown>>) {
+                        if (contentItem.type === 'output_text' && contentItem.text) {
+                            content += contentItem.text as string;
+                        }
+                    }
+                } else if (item.type === 'function_call') {
+                    toolCalls.push({
+                        id: (item.call_id || item.id) as string,
+                        type: 'function',
+                        function: {
+                            name: item.name as string,
+                            arguments: item.arguments as string,
+                        },
+                    });
+                }
+            }
+        }
+
+        const additionalKwargs: Record<string, unknown> = {};
+        if (toolCalls.length > 0) {
+            additionalKwargs.tool_calls = toolCalls;
+        }
+
+        const aiMessage = this._createAIMessage(content, additionalKwargs);
+        
+        if (res.usage) {
+            const usage = res.usage as Record<string, number>;
+            aiMessage.usage_metadata = {
+                input_tokens: usage.input_tokens || 0,
+                output_tokens: usage.output_tokens || 0,
+                total_tokens: usage.total_tokens || 0,
+            };
+        }
+
+        return aiMessage;
+    }
+
     async *stream(input: string | IBaseMessage[] | { messages: IBaseMessage[] }, config?: IRunnableConfig): AsyncGenerator<IAIMessage> {
+        if (this.endpoint === '/v1/responses') {
+            yield* this._streamResponses(input, config);
+        } else {
+            yield* this._streamChatCompletions(input, config);
+        }
+    }
+
+    private async *_streamChatCompletions(input: string | IBaseMessage[] | { messages: IBaseMessage[] }, config?: IRunnableConfig): AsyncGenerator<IAIMessage> {
         const messages = this._normalizeInput(input);
         const formattedMessages = this._formatMessages(messages);
 
@@ -214,6 +351,135 @@ export class ShengSuanYunChatModel {
         yield* this._streamIterator(response.body);
     }
 
+    private async *_streamResponses(input: string | IBaseMessage[] | { messages: IBaseMessage[] }, config?: IRunnableConfig): AsyncGenerator<IAIMessage> {
+        const messages = this._normalizeInput(input);
+        
+        // Format input for Responses API
+        let formattedInput: string | Array<Record<string, unknown>>;
+        
+        // If it's a simple single user message, use string format
+        if (messages.length === 1 && (messages[0].role === 'user' || !messages[0].role)) {
+            const content = this._extractContent(messages[0].content);
+            formattedInput = content;
+        } else {
+            // For multiple messages or complex conversations, use array format
+            formattedInput = messages.map(msg => {
+                const contentStr = this._extractContent(msg.content);
+                const formatted: Record<string, unknown> = {
+                    role: msg.role || 'user',
+                    content: [
+                        {
+                            type: 'input_text',
+                            text: contentStr
+                        }
+                    ]
+                };
+                if (msg.tool_calls) {
+                    formatted.tool_calls = msg.tool_calls;
+                }
+                if (msg.tool_call_id) {
+                    formatted.tool_call_id = msg.tool_call_id;
+                }
+                return formatted;
+            });
+        }
+
+        const body: Record<string, unknown> = {
+            model: this.model,
+            input: formattedInput,
+            stream: true,
+            temperature: this.options.temperature ?? 1.0,
+            top_p: this.options.topP ?? 1.0,
+        };
+
+        if (this.options.maxTokens && this.options.maxTokens > 0) {
+            body.max_output_tokens = this.options.maxTokens;
+        }
+
+        const tools = config?.tools || config?.bound?.tools;
+        if (tools && Array.isArray(tools) && tools.length > 0) {
+            body.tools = this._formatTools(tools);
+            body.tool_choice = "auto";
+        }
+
+        const response = await this.httpRequest({
+            method: 'POST',
+            url: `${this.baseURL}/responses`,
+            body,
+            json: true,
+            headers: {
+                Authorization: `Bearer ${this.apiKey}`,
+                'Content-Type': 'application/json',
+                'HTTP-Referer': 'https://github.com/shengsuan/n8n-nodes-shengsuanyun',
+                'X-Title': 'n8n-nodes-shengsuanyun',
+            },
+            returnFullResponse: true,
+        }) as { body: AsyncIterable<Uint8Array> };
+
+        if (!response.body) {
+            throw new Error("No stream body returned from server.");
+        }
+
+        yield* this._streamIteratorResponses(response.body);
+    }
+
+    private async *_streamIteratorResponses(body: AsyncIterable<Uint8Array>): AsyncGenerator<IAIMessage> {
+        const decoder = new TextDecoder();
+        let buffer = "";
+        const accumulatedToolCalls: Record<string, IToolCall> = {};
+
+        for await (const chunk of body) {
+            buffer += decoder.decode(chunk, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+
+            for (const line of lines) {
+                if (!line.startsWith("data:")) continue;
+
+                const data = line.replace("data:", "").trim();
+                if (data === "[DONE]") {
+                    return;
+                }
+
+                let json: Record<string, unknown>;
+                try {
+                    json = JSON.parse(data) as Record<string, unknown>;
+                } catch {
+                    continue;
+                }
+
+                // Parse Responses API stream format
+                if (json.type === 'response.output_text.delta') {
+                    const delta = json.delta;
+                    if (typeof delta === 'string') {
+                        yield this._createAIMessage(delta, {});
+                    }
+                } else if (json.type === 'response.function_call.delta') {
+                    const delta = json.delta as string;
+                    const itemId = json.item_id as string;
+                    if (delta) {
+                        if (!accumulatedToolCalls[itemId]) {
+                            accumulatedToolCalls[itemId] = {
+                                id: (json.call_id || itemId) as string,
+                                type: 'function',
+                                function: { name: '', arguments: '' },
+                            };
+                        }
+                        if (json.name) accumulatedToolCalls[itemId].function.name = json.name as string;
+                        if (delta) accumulatedToolCalls[itemId].function.arguments += delta;
+                        
+                        yield this._createAIMessage('', { tool_calls: [accumulatedToolCalls[itemId]] });
+                    }
+                } else if (json.type === 'response.output_item.delta') {
+                    const delta = json.delta as Record<string, unknown>;
+                    if (delta?.type === 'output_text' && delta?.text) {
+                        yield this._createAIMessage(delta.text as string, {});
+                    }
+                }
+            }
+        }
+    }
+
     async batch(inputs: Array<string | IBaseMessage[] | { messages: IBaseMessage[] }>, config?: IRunnableConfig): Promise<IAIMessage[]> {
         const results = [];
         for (const input of inputs) {
@@ -230,9 +496,9 @@ export class ShengSuanYunChatModel {
             model: this.model,
             options: this.options,
             httpRequest: this.httpRequest,
+            endpoint: this.endpoint,
         });
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (newModel as any).boundTools = tools; 
+        (newModel as unknown as { boundTools: unknown[] }).boundTools = tools;
         return newModel;
     }
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
